@@ -8,7 +8,7 @@ import datetime
 from struct import unpack_from, pack
 import logging
 
-from .Common import AllianceStation
+from frcprotocols.common import AllianceStation, StationStatus
 
 logger = logging.getLogger(__name__)
 
@@ -149,19 +149,19 @@ class TagTeamNumber(Tag):
 @register_tag(0x19)
 class TagStationInfo(Tag):
 
-    class StationStatus(Enum):
-        GOOD = 0
-        BAD = 1
-        WAITING = 2
+    #class StationStatus(Enum):
+    #    GOOD = 0
+    #    BAD = 1
+    #    WAITING = 2
 
     def __init__(self, alliance_station=AllianceStation.RED1, station_status=StationStatus.GOOD):
         self.alliance_station = AllianceStation(alliance_station)
-        self.station_status = TagStationInfo.StationStatus(station_status)
+        self.station_status = StationStatus(station_status)
 
     @classmethod
     def from_bytes(cls, data):
         d = unpack_from('>BB', data)
-        return cls(AllianceStation(d[0]), cls.StationStatus(d[1]))
+        return cls(AllianceStation(d[0]), StationStatus(d[1]))
 
     def __bytes__(self):
         self.data = pack('>BB', self.alliance_station.value, self.station_status.value)
