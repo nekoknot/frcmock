@@ -8,7 +8,7 @@ from enum import IntEnum, Enum, Flag, KEEP
 from struct import pack, unpack_from, calcsize
 import struct
 
-from .serialization import dataclass_field_pack, dataclass_field_unpack
+from .serialization import SerializableDataclass
 
 from typing import Optional, Union, Any, List, TYPE_CHECKING, cast, ClassVar, assert_type, Type, Protocol, runtime_checkable, overload, Literal
 from types import FunctionType
@@ -32,7 +32,7 @@ class ByteFlag(enum.IntFlag):
         l: int = getattr(cls, 'length', 1) if length is None else length
         if len(data) < l:
             raise ValueError(f'Error Decoding {cls.__name__}: not enough data. Expected {length}. Got {len(data)}')
-        ret = ByteFlag(data[:l])
+        ret = cls(data[:l])
 
         if truncate:
             return ret
@@ -104,63 +104,53 @@ class SimpleConvDesc(metaclass=SimpleConvDescMeta):
                 return
         setattr(obj, self._name, self.__class__._factory(value))
 
+def create_simple_conv(cls):
+    def wrap(cls):
+        class ConvDesc(SimpleConvDesc, factory=cls):
+            pass
+        ConvDesc.__name__ = ConvDesc.__qualname__ = f'{cls.__name__}ConvDesc'
+        cls.convdesc = ConvDesc
+        return cls
 
-class Battery():
-    def __init__(self, val: Union['Battery', bytes, float, int], dec=None):
+    if cls == None:
+        return wrap
+
+    return wrap(cls)
+
+@create_simple_conv
+class DecimalShort():
+    __slots__ = ['value', 'convdesc', '_sigfigs']
+
+    def __init__(self, val: Union['DecimalShort', bytes, float, int], /, sigfigs=None):
         self.value = 0
+        if not hasattr(self, '_sigfigs') and sigfigs is None:
+            self._sigfigs = 2
 
-        if isinstance(val, Battery):
+        if isinstance(val, DecimalShort):
             val = val.value
 
         if isinstance(val, bytes):
             val = cast(int, unpack_from('>H', val)[0])
 
         if isinstance(val, float):
-            self.i, self.d = Battery._float_to_int(val)
+            self.value = round(val * 256)
         elif isinstance(val, int):
-            if dec is None:
-                self.value = val
-            else:
-                self.i = val
-                self.d = dec
+            self.value = val
         else:
-            raise TypeError(f'{type(val)} not a valid type')
-
-    @property
-    def i(self) -> int:
-        return self.value >> 8
-
-    @i.setter
-    def i(self, newval: int) -> None:
-        self.value = (newval << 8) | (self.value & 0xff)
-
-    @property
-    def d(self) -> int:
-        return 100 * (self.value & 0xff) //  256
-
-    @d.setter
-    def d(self, newval: int) -> None:
-        self.value = (self.value & 0xff00) | (newval * 256 // 100)
-
-    @classmethod
-    def _float_to_int(cls, val: float) -> tuple[int, int]:
-        i = int(val)
-        d = int(100 * (val % 1))
-        return i, d
+            raise TypeError(f'{type(val)!r} not a valid type')
 
     def __int__(self) -> int:
         return self.value
 
     def __float__(self):
-        r = self.i + self.d / 100
-        return r
+       return self.value / 256
 
     def __add__(self, other):
         if isinstance(other, float):
-            return Battery(float(self) + other)
+            return self.__class__(float(self) + other)
         elif isinstance(other, int):
-            return Battery(int(self) + other)
-        raise TypeError(f"unsupported operand type(s) for +: 'Battery' and '{other.__class__.__name}'")
+            return self.__class__(int(self) + other)
+        raise TypeError(f"unsupported operand type(s) for +: {self.__class__.__name__!r} and {other.__class__.__name__!r}")
 
     def __sub__(self, other):
         return self + -other
@@ -168,10 +158,10 @@ class Battery():
     @classmethod
     def from_bytes(cls, data: bytes, *, truncate=True):
         try:
-            ret = Battery(data[:2])
+            ret = cls(data[:2])
             data = data[2:]
         except struct.error:
-            raise ValueError(f'Error Decoding {cls.__name__}: not enough data')
+            raise ValueError(f'Error Decoding {cls.__name__!r}: not enough data')
 
         if truncate:
             return ret
@@ -180,50 +170,50 @@ class Battery():
     def __bytes__(self):
         return pack('>H', int(self))
 
-    def __repr__(self, as_tuple=False):
-        if as_tuple:
-            return f'Battery<{(self.i, self.d)}>'
-        return f'Battery<{float(self):.2f}V>'
+    def __repr__(self):
+        return f'{self.__class__.__name__}<{self.value} | {round(float(self), self._sigfigs)}>'
 
-
-class BatteryConvDesc(SimpleConvDesc, factory=Battery):
-    pass
+@create_simple_conv
+class Battery(DecimalShort):
+    def __repr__(self):
+        return super().__repr__()[:-1] + 'V>'
 
 @dataclass
-class Packet:
-    @classmethod
-    def from_bytes(cls, data: bytes):
-        dc_fields = dataclasses.fields(cls)
+class Packet(SerializableDataclass):
+    pass
+    #tags: list = field(default_factory=list)
+#    @classmethod
+#    def from_bytes(cls, data: bytes):
+#        dc_fields = dataclasses.fields(cls)
+#
+#        rest = data
+#        out = {}
+#        for n, field in enumerate(dc_fields):
+#            if len(rest) == 0 and n != len(dc_fields) - 1:
+#                raise ValueError(f'Error Decoding field {field.name} of {cls.__name__}: out of data')
+#            try:
+#                out[field.name], rest = dataclass_field_unpack(field, rest)
+#            except struct.error:
+#                raise ValueError(f'Error Decoding field {field.name} of {cls.__name__}')
+#
+#        return cls(**out)
+#
+#    def __bytes__(self):
+#        d = b''
+#        for field in dataclasses.fields(self):
+#            d = d + dataclass_field_pack(self, field)
+#        return d
 
-        rest = data
-        out = {}
-        for n, field in enumerate(dc_fields):
-            if len(rest) == 0 and n != len(dc_fields) - 1:
-                raise ValueError(f'Error Decoding field {field.name} of {cls.__name__}: out of data')
-            try:
-                out[field.name], rest = dataclass_field_unpack(field, rest)
-            except struct.error:
-                raise ValueError(f'Error Decoding field {field.name} of {cls.__name__}')
-
-        return cls(**out)
-
-    def __bytes__(self):
-        d = b''
-        for field in dataclasses.fields(self):
-            d = d + dataclass_field_pack(self, field)
-        return d
-
+@create_simple_conv
 class Alliance(IntEnum):
     RED = 0
     BLUE = 1
     INVALID = 2
 
-class AllianceConvDesc(SimpleConvDesc, factory=Alliance):
-    pass
-
 @dataclass
+@create_simple_conv
 class AllianceStation:
-    alliance: Union[Alliance, AllianceConvDesc] = field(default=AllianceConvDesc(default=None, literal_default=True), kw_only=True)
+    alliance: Union[Alliance, Alliance.convdesc] = field(default=Alliance.convdesc(default=None, literal_default=True), kw_only=True)
     position: int = field(default=0, kw_only=True)
     val: dataclasses.InitVar[Optional[int]] = None
 
@@ -270,20 +260,16 @@ class AllianceStation:
         return bytes([int(self)])
 
 
-class TournamentLevel(IntEnum):
+@create_simple_conv
+class MatchType(IntEnum):
     MATCH_TEST = 0
     PRACTICE = 1
     QUALIFICATION = 2
-    PLAYOFF = 3
+    ELIMINATIONS = 3
 
 #class Mode(IntEnum):
 #    TELEOP = 0
 #    TEST = 1
 #    AUTONOMOUS = 2
 
-class AllianceStationConvDesc(SimpleConvDesc, factory=AllianceStation):
-    pass
-
-class TournamentLevelConvDesc(SimpleConvDesc, factory=TournamentLevel):
-    pass
 

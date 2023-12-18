@@ -8,13 +8,19 @@ from struct import pack, unpack_from, calcsize
 
 from typing import Optional, ClassVar, Union, Type, Any, cast
 
-from .serialization import dataclass_field_pack, dataclass_field_unpack, taglist_unpacker
+from .serialization import taglist_unpacker, SerializableDataclass
 
 def register_tag(idnum):
     def wrapper(tag):
         # Hacky?
         tag._idnum = idnum
-        tag.__mro__[1]._tagtypes[idnum] = tag
+        b = None
+        for b in tag.__mro__[1:]:
+            if not (hasattr(b, 'notbase') and b._notbase == True):
+                break
+        if b is None:
+            raise TypeError('Failed to find base for tag')
+        b._tagtypes[idnum] = tag
         return tag
     return wrapper
 
@@ -27,11 +33,11 @@ def tagclass(cls=None, /, *, repr=False, **kwargs):
 
 
 @dataclass
-class Tag:
+class Tag(SerializableDataclass):
     idnum: Optional[int] = field(kw_only=True, default=None, metadata={'fmt': 'B', 'repr_func': lambda x: f'0x{x:x}'})
     _idnum: ClassVar[int] = 0
     _sizefmt: ClassVar[str] = '>H'
-    _tagtypes: ClassVar = {}
+    _tagtypes: ClassVar = None
     _unknowntag: ClassVar[Union['Tag', None]] = None
 
     def __post_init__(self):
@@ -42,7 +48,7 @@ class Tag:
     def __bytes__(self):
         d = b''
         for field in dataclasses.fields(self):
-            d = d + dataclass_field_pack(self, field)
+            d = d + self._field_pack(self, field)
         return pack(self._sizefmt, len(d)) + d
 
     def __len__(self):
@@ -52,13 +58,20 @@ class Tag:
     def from_bytes(cls: 'Type[Tag]', data, *, truncate=False):
         try:
             sz = unpack_from(cls._sizefmt, data)[0]
+            if sz == 0:
+                if truncate:
+                    return cls()
+                return None, data[calcsize(cls._sizefmt):]
+
             if sz == 0 or len(data) < sz:
-                raise struct.error
+                raise ValueError(f'Error Decoding {cls.__name__}: len(data) < size : size: {sz} | data: {data!r}')
 
             data = data[calcsize(cls._sizefmt):]
             idnum = data[0]
 
             unknown_tag = cls._unknowntag if cls._unknowntag is not None else cls
+            if cls._tagtypes is None:
+                cls._tagtypes = {}
             cls = cls._tagtypes.get(idnum, unknown_tag)
 
             fields: dict[str, Any] = {}
@@ -71,7 +84,7 @@ class Tag:
             rest = data[sz:]
             data = data[:sz]
             for field in dc_fields:
-                fields[field.name], newdata = dataclass_field_unpack(field, data, prev_fields=fields)
+                fields[field.name], newdata = cls._field_unpack(field, data, prev_fields=fields)
                 sz -= len(data) - len(newdata)
                 data = newdata
                 if len(data) == 0:
@@ -115,8 +128,21 @@ class TagMeta(type):
         return super().__new__(metacls, name, bases, namespace)
 
     def __init__(cls, name, bases, namespace, **kwargs):
+        if 'notbase' in kwargs:
+            default_base = bases[0]
+        else:
+            default_base = cls
+
+        cls._parentbase = getattr(bases[0], '_parentbase', default_base)
+
         if 'idnum' in kwargs:
-            bases[0]._tagtypes[kwargs['idnum']] = cls
+            base = cls._parentbase
+            if getattr(base, '_tagtypes', None) is None:
+                base._tagtypes = {}
+
+            if base is None:
+                raise TypeError('Failed to find base to register Tag {name!r} (0x{kwargs["idnum"]}:x) to')
+            base._tagtypes[kwargs['idnum']] = cls
         return super().__init__(name, bases, namespace)
 
 
