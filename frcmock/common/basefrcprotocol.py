@@ -14,6 +14,7 @@ from utils.logging import LoggerAdapter
 
 _logger = logging.getLogger(__name__)
 
+
 class TCPProtocol(asyncio.Protocol):
     def __init__(self, base, pkt_type: Packet, logger=None):
         logger = logger or _logger
@@ -58,6 +59,7 @@ class TCPProtocol(asyncio.Protocol):
         logger.debug(f'> {pkt} | {bytes(pkt).hex()}')
         self.transport.write(bytes(pkt))
 
+
 class UDPRecvProtocol(asyncio.DatagramProtocol):
     def __init__(self, base, pkt_type: Packet, logger=None):
         logger = logger or _logger
@@ -90,31 +92,33 @@ class UDPRecvProtocol(asyncio.DatagramProtocol):
         except ValueError as e:
             logger.error(f'Parse Error: {data.hex()} | {e} | {self.pkt_type!r}')
 
+
 class UDPSendProtocol(asyncio.DatagramProtocol):
-    def __init__(self, base, pkt_type: Packet, logger=None):
+    def __init__(self, base, pkt_type: Packet, logger: logging.Logger | None = None) -> None:
         logger = logger or _logger
-        self.logger = logger.getChild(f'UDP.out')
+        self.logger = logger.getChild('UDP.out')
+        self.logger.info('UDPSendProtocol')
         self.base = base
         self.pkt_type = pkt_type
         self.transport = None
         self.last_pkt = None
         self.last_timestamp = None
 
-    def connection_made(self, transport):
+    def connection_made(self, transport) -> None:
         addr = transport.get_extra_info('peername')
         self.logger = LoggerAdapter(self.logger, extra={'data': f'{addr[0]}:{addr[1]}'})
-        self.logger.info(f'Connection Made')
+        self.logger.info('Connection Made')
         self.transport = transport
 
-    def connection_lost(self, exc):
+    def connection_lost(self, exc) -> None:
         self.logger.error(f'Connection Lost: {exc}')
         self.transport = None
 
-    def error_received(self, exc):
+    def error_received(self, exc) -> None:
         logger = self.logger.getChild('out')
         self.logger.error(f'Error: {exc}')
 
-    def do_send(self, pkt):
+    def do_send(self, pkt) -> None:
         if self.transport is None:
             self.logger.error('Transport Invalid')
             return
@@ -124,8 +128,8 @@ class UDPSendProtocol(asyncio.DatagramProtocol):
         self.transport.sendto(bytes(pkt))
 
 
-class BaseFRCProtocol():
-    def __init__(self, timeout=5, logger=None):
+class BaseFRCProtocol:
+    def __init__(self, timeout: int = 5, logger: logging.Logger | None = None) -> None:
         self.logger = logger if logger is not None else _logger
 
         self.udp_in_transport = None
@@ -143,45 +147,49 @@ class BaseFRCProtocol():
         self.timeout = timeout
         self.handlers = {}
 
-    def watchdog_expired(self):
+    def watchdog_expired(self) -> None:
         pass
 
-    async def watchdog(self):
+    async def watchdog(self) -> None:
         watchdog_logger = self.logger.getChild('Watchdog')
         watchdog_logger.info('Started')
         while True:
-            if self.udp_in_protocol is not None and self.udp_in_protocol.last_timestamp is not None and time.time() - self.udp_in_protocol.last_timestamp > self.timeout:
+            if (
+                self.udp_in_protocol is not None
+                and self.udp_in_protocol.last_timestamp is not None
+                and time.time() - self.udp_in_protocol.last_timestamp > self.timeout
+            ):
                 watchdog_logger.info('Expired')
                 self.udp_in_protocol.last_timestamp = None
                 self.watchdog_expired()
             await asyncio.sleep(0.1)
 
-    async def send_tcp_tag(self, tag):
+    async def send_tcp_tag(self, tag) -> None:
         async with self.tcp_send_tags_lock:
             if isinstance(tag, list):
                 self.tcp_send_tags.extend(tag)
             else:
                 self.tcp_send_tags.append(tag)
 
-    def send_tcp_tag_nowait(self, tag):
+    def send_tcp_tag_nowait(self, tag) -> None:
         loop = asyncio.get_event_loop()
         loop.create_task(self.send_tcp_tag(tag))
 
-    async def send_udp_tag(self, tag):
+    async def send_udp_tag(self, tag) -> None:
         async with self.udp_send_tags_lock:
             if isinstance(tag, list):
                 self.udp_send_tags.extend(tag)
             else:
                 self.udp_send_tags.append(tag)
 
-    def send_udp_tag_nowait(self, tag):
+    def send_udp_tag_nowait(self, tag) -> None:
         loop = asyncio.get_event_loop()
         loop.create_task(self.send_udp_tag(tag))
 
-    def udp_packet_received(self, pkt, peer=None):
+    def udp_packet_received(self, pkt, peer=None) -> None:
         pass
 
-    def _udp_packet_received(self, pkt, peer=None):
+    def _udp_packet_received(self, pkt, peer=None) -> None:
         self.udp_packet_received(pkt, peer)
 
         for tag in pkt.tags:
@@ -191,10 +199,10 @@ class BaseFRCProtocol():
             for handler in handlers:
                 handler(tag)
 
-    def tcp_packet_received(self, pkt):
+    def tcp_packet_received(self, pkt) -> None:
         pass
 
-    def _tcp_packet_received(self, pkt):
+    def _tcp_packet_received(self, pkt) -> None:
         self.tcp_packet_received(pkt)
 
         for tag in pkt.tags:
@@ -222,10 +230,10 @@ class BaseFRCProtocol():
                 return None
             return self.udp_out_protocol.last_pkt
 
-    def process(self) -> Tuple[Optional[Packet], Optional[Packet]]:
+    def process(self) -> tuple[Packet | None, Packet | None]:
         return (None, None)
 
-    async def loop(self):
+    async def loop(self) -> None:
         loop_logger = self.logger.getChild('Main Loop')
         loop_logger.info('Started')
 
@@ -246,7 +254,7 @@ class BaseFRCProtocol():
                         self.tcp_send_tags = []
 
                     if len(tags) > 0 and hasattr(tcp_pkt, 'tags'):
-                        tcp_pkt.tags = tags # pyright: ignore
+                        tcp_pkt.tags = tags  # pyright: ignore
                         self.tcp_protocol.do_send(tcp_pkt)
 
             if self.udp_out_protocol is not None and udp_pkt is not None:
@@ -255,7 +263,7 @@ class BaseFRCProtocol():
                     tags = list(self.udp_send_tags)
                     self.udp_send_tags = []
                     if len(tags) > 0 and hasattr(udp_pkt, 'tags'):
-                        udp_pkt.tags = tags # pyright: ignore
+                        udp_pkt.tags = tags  # pyright: ignore
 
                 self.udp_out_protocol.do_send(udp_pkt)
 
@@ -276,5 +284,3 @@ class BaseFRCProtocol():
         if self.tcp_protocol is None:
             return None
         return self.tcp_protocol.last_pkt
-
-
