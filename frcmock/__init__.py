@@ -1,15 +1,14 @@
 #!/usr/bin/env python
-# -*- coding: utf-8 -*-
 
 import os
+import pathlib
 import sys
 
-parent_dir_name = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
-sys.path.append(parent_dir_name + "/")
+parent_dir_name = pathlib.Path(pathlib.Path(os.path.realpath(__file__)).parent).parent
+sys.path.append(str(parent_dir_name) + '/')
 
-import frcprotocols 
+import frcprotocols
+
 from . import common
 
-__all__ = [
-    'common'
-]
+__all__ = ['common']

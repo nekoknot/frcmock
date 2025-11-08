@@ -3,7 +3,7 @@
 import datetime as dt
 from dataclasses import dataclass, field
 from struct import pack, unpack_from
-from typing import Self
+from typing import Literal, Self, overload
 
 from .common.base import Battery, ByteFlag, DecimalShort
 from .common.serialization import SerializableDataclass
@@ -56,7 +56,7 @@ def entry_unpacker(data: bytes, /, max_count: int | None = None) -> tuple[list[D
         except ValueError as e:
             e.add_note(f'Tag #{count} in list')
             break
-            raise e
+            # raise e
         entries.append(entry)
         count += 1
     return entries, data
@@ -92,14 +92,37 @@ class DSLog(SerializableDataclass):
     # )
     entries: list[DSLogEntry] = field(default_factory=list, metadata={'unpack': entry_unpacker})
 
+    @overload
     @classmethod
-    def from_bytes_ex(
-        cls, data: bytes, *, max_count: int | None = None, truncate: bool = True
+    def from_bytes(cls, data: bytes, *, truncate: Literal[False]) -> tuple[Self | None, bytes]: ...
+
+    @overload
+    @classmethod
+    def from_bytes(cls, data: bytes, *, truncate: Literal[True] = True) -> Self: ...
+
+    @overload
+    @classmethod
+    def from_bytes(
+        cls,
+        data: bytes,
+        *,
+        truncate: Literal[True] = True,
+        max_count: int | None = None,
+    ) -> Self: ...
+
+    @classmethod
+    def from_bytes(
+        cls,
+        data: bytes,
+        *,
+        truncate: bool = True,
+        max_count: int | None = None,
     ) -> Self | tuple[Self, bytes]:
-        ret = SerializableDataclass.from_bytes(data[:20])
-        data = data[20:]
+        ret, data = DSEvents.from_bytes(data[:20], truncate=False)
+        if ret is None:
+            raise ValueError('Failed to create DSEvents from bytes')
         entries, data = entry_unpacker(data, max_count=max_count)
-        ret.entries = entries
+        retelentries = entries
         if truncate:
             return ret
         return ret, data
@@ -119,7 +142,7 @@ class DSEventEntry(SerializableDataclass):
     data: bytes = field(default=b'', metadata={'length_from': 'size'})
 
 
-def event_unpacker(data, /, max_count=None):
+def event_unpacker(data: bytes, /, max_count: int | None = None) -> tuple[list, bytes]:
     entries = []
     count = 0
     while len(data) > 0 and (max_count is None or count < max_count):
@@ -128,7 +151,7 @@ def event_unpacker(data, /, max_count=None):
         except ValueError as e:
             e.add_note(f'Tag #{count} in list')
             break
-            raise e
+            # raise e
         entries.append(entry)
         count += 1
     return entries, data
@@ -147,9 +170,27 @@ class DSEvents(SerializableDataclass):
     )
     events: list[DSEventEntry] = field(default_factory=list, metadata={'unpack': event_unpacker})
 
+    @overload
+    @classmethod
+    def from_bytes(cls, data: bytes, *, truncate: Literal[False]) -> tuple[Self | None, bytes]: ...
+
+    @overload
+    @classmethod
+    def from_bytes(cls, data: bytes, *, truncate: Literal[True] = True) -> Self: ...
+
+    @overload
     @classmethod
     def from_bytes(
-        cls, data: bytes, *, max_count: int | None = None, truncate: bool = True
+        cls,
+        data: bytes,
+        *,
+        truncate: Literal[True] = True,
+        max_count: int | None = None,
+    ) -> Self: ...
+
+    @classmethod
+    def from_bytes(
+        cls, data: bytes, *, truncate: bool = True, max_count: int | None = None, 
     ) -> Self | tuple[Self, bytes]:
         ret = super().from_bytes(data[:20])
         data = data[20:]

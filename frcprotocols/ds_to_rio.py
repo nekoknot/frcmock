@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 
 import struct
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -8,7 +9,7 @@ from bitstring import BitArray
 
 from .common.base import AllianceStation, ByteFlag, Packet
 from .common.serialization import date_packer, date_unpacker, taglist_unpacker
-from .common.tags import TagMeta, TCPTag, UDPTag, tagclass
+from .common.tags import Tag, TagMeta, TCPTag, UDPTag, tagclass
 
 
 class Control(ByteFlag):
@@ -79,7 +80,11 @@ class UDPTag_Joystick(DStoRIO_UDPTag, idnum=0x0C):
 
 @tagclass
 class UDPTag_Date(DStoRIO_UDPTag, idnum=0x0F):
-    date: datetime = field(default=datetime(1900, 1, 1), metadata={'pack': date_packer, 'unpack': date_unpacker})
+    date: datetime = field(
+        default_factory=lambda: datetime(1900, 1, 1),
+        metadata={'pack': date_packer, 'unpack': date_unpacker},
+        kw_only=False,
+    )
 
 
 @tagclass
@@ -141,13 +146,13 @@ class DStoRIO_UDP(Packet):
     control: Control = field(default=Control(0))
     request: Request = field(default=Request(0))
     alliance_station: AllianceStation = field(default_factory=lambda: AllianceStation(0), metadata={'fmt': 'B'})
-    tags: list[DStoRIO_UDPTag] = field(
+    tags: list[Tag] = field(
         default_factory=list, metadata={'unpack': lambda d: taglist_unpacker(DStoRIO_UDPTag, d)}
     )
 
 
 @dataclass
 class DStoRIO_TCP(Packet):
-    tags: list[DStoRIO_TCPTag] = field(
+    tags: Sequence[Tag] = field(
         default_factory=list, metadata={'unpack': lambda d: taglist_unpacker(DStoRIO_TCPTag, d)}
     )

@@ -1,30 +1,24 @@
 #!/usr/bin/env python
-# -*- coding: utf-8 -*-
 
-import time
 import asyncio
-from enum import Enum
-import socket
-from struct import unpack_from, pack
-from select import select
-
 import logging
-
-from .DS_Handler import DS_Handler
+import time
+from struct import unpack_from
 
 from frcprotocols.common.base import MatchType
-from ..common.connection import CallbackerProtocol
 
-from utils.logging import LoggerAdapter
+from ..common.connection import CallbackerProtocol
+from .DS_Handler import DS_Handler
 
 _logger = logging.getLogger(__name__)
 
-class FMS():
-    def __init__(self, host, /, tcp_port, udp_port, logger=None):
+
+class FMS:
+    def __init__(self, host: str, /, tcp_port: int, udp_port: int, logger: logging.Logger | None = None) -> None:
         self.logger = logger if logger is not None else _logger
-        self.host='0.0.0.0'
-        self.tcp_port=tcp_port
-        self.udp_port=udp_port
+        self.host = '0.0.0.0'
+        self.tcp_port = tcp_port
+        self.udp_port = udp_port
 
         self.udp_in_transport = None
 
@@ -39,42 +33,48 @@ class FMS():
         self.connections = []
         self.stations = {}
 
-    def start(self):
+    def start(self) -> None:
         self.logger.info(f'Starting Server at {self.host}:{self.tcp_port}')
         loop = asyncio.get_event_loop()
         loop.create_task(self.watchdog())
 
-        loop.create_task(asyncio.start_server(self.new_ds, self.host, self.tcp_port, reuse_address=True, reuse_port=True))
+        loop.create_task(
+            asyncio.start_server(self.new_ds, self.host, self.tcp_port, reuse_address=True, reuse_port=True)
+        )
 
-        async def _start_udp_new_data():
+        async def _start_udp_new_data() -> None:
             loop = asyncio.get_running_loop()
-            self.udp_in_transport, _ = await loop.create_datagram_endpoint(lambda: CallbackerProtocol(datagram_received=self.udp_new_data),
-                                                                       local_addr=(self.host, self.udp_port), reuse_port=True)
+            self.udp_in_transport, _ = await loop.create_datagram_endpoint(
+                lambda: CallbackerProtocol(datagram_received=self.udp_new_data),  # pyright: ignore[reportArgumentType]
+                local_addr=(self.host, self.udp_port),
+                reuse_port=True,
+            )
+
         loop.create_task(_start_udp_new_data())
 
-    def add_station(self, ds):
+    def add_station(self, ds: DS_Handler) -> None:
         if ds.teamnum in self.stations:
-            self.logger.info(f'Closing previous TCP connection')
+            self.logger.info('Closing previous TCP connection')
             self.stations[ds.teamnum].close()
         self.stations[ds.teamnum] = ds
 
-    async def watchdog(self):
+    async def watchdog(self) -> None:
         watchdog_logger = self.logger.getChild('Watchdog')
         watchdog_logger.info('Started')
         while True:
-            for ds in self.connections:
+            for ds in list(self.connections):
                 if time.time() - ds.udp_last_received > self.timeout:
                     watchdog_logger.info(f'DS Timed Out: {ds.peer}')
                     ds.close()
                     self.connections.remove(ds)
             await asyncio.sleep(0.5)
 
-    async def new_ds(self, reader, writer):
+    async def new_ds(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peer = writer.get_extra_info('peername')
         ds = DS_Handler(self, peer)
         self.logger.info(f'New TCP connection: {ds}')
 
-        for conn in self.connections:
+        for conn in list(self.connections):
             if conn.peer == peer:
                 self.logger.info(f'Removing Previous DS: {ds}')
                 self.connections.remove(conn)
@@ -86,12 +86,12 @@ class FMS():
 
         await asyncio.gather(t1, ds.task_udp_handler, return_exceptions=True)
 
-    def udp_new_data(self, data, addr):
-        udp_logger = self.logger.getChild(f'UDP.in')
+    def udp_new_data(self, data: bytes, addr: tuple[str, int]) -> None:
+        udp_logger = self.logger.getChild('UDP.in')
         if not data:
             return
         for ds in self.connections:
-            if addr[0] == ds.peer[0]: # and ds.valid():
+            if addr[0] == ds.peer[0]:  # and ds.valid():
                 while 1:
                     seqnum = unpack_from('>H', data)[0]
                     try:
@@ -102,5 +102,3 @@ class FMS():
                         if ds.udp_in_queue.full():
                             ds.udp_in_queue.get_nowait()
                 break
-
-

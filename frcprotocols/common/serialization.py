@@ -1,17 +1,12 @@
 #!/usr/bin/env python
 
+from __future__ import annotations
+
 import dataclasses
 import struct
 from datetime import datetime, tzinfo
 from struct import calcsize, pack, unpack_from
-from typing import (
-    TYPE_CHECKING,
-    Callable,
-    Protocol,
-    Self,
-    get_args,
-    runtime_checkable,
-)
+from typing import TYPE_CHECKING, Callable, Literal, Protocol, Self, get_args, overload, runtime_checkable
 
 if TYPE_CHECKING:
     from .tags import Tag
@@ -19,14 +14,13 @@ if TYPE_CHECKING:
 
 @runtime_checkable
 class SimpleSerializable(Protocol):
-    # @overload
+    @overload
     @classmethod
     def from_bytes(cls, data: bytes, *, truncate: bool) -> Self | tuple[object, bytes]: ...
 
-    # @overload
-    # @classmethod
-    # def from_bytes(cls, data: bytes) -> tuple[Any, bytes]:
-    #    ...
+    @overload
+    @classmethod
+    def from_bytes(cls, data: bytes) -> tuple[object, bytes]: ...
 
     def __bytes__(self) -> bytes: ...
 
@@ -49,10 +43,11 @@ class SerializableDataclass:
     #     super().__setattr__(name, value)
 
     @staticmethod
-    def _field_pack(dc, field) -> bytes:
+    def _field_pack(dc: SerializableDataclass, field: dataclasses.Field[object]) -> bytes:  # noqa: PLR0911
         val = getattr(dc, field.name)
         # val = dc.__getattribute__(field.name)
-        # len_from = next((x for x in dataclasses.fields(dc) if x.metadata.get('length_from', None) == field.name), None)
+        # len_from = next((x for x in dataclasses.fields(dc) if x.metadata.get('length_from', None) == field.name),
+        # None)
         # if len_from is not None:
         #    val = len(dc.__getattribute__(len_from.name))
         if 'condition' in field.metadata and not field.metadata['condition'](dc):
@@ -81,7 +76,9 @@ class SerializableDataclass:
         )
 
     @staticmethod
-    def _field_unpack(field, data: bytes, prev_fields: dict[str, object] | None = None) -> tuple[object, bytes]:
+    def _field_unpack(
+        field: dataclasses.Field, data: bytes, prev_fields: dict[str, object] | None = None
+    ) -> tuple[object, bytes]:
         if 'unpack' in field.metadata:
             if prev_fields is not None and 'length_from' in field.metadata:
                 length = prev_fields[field.metadata['length_from']]
@@ -104,14 +101,23 @@ class SerializableDataclass:
             typ = next((t for t in get_args(field.type) if isinstance(t, SimpleSerializable)), field.type)
             if not isinstance(typ, SimpleSerializable):
                 raise TypeError(f'Field {field.name!r} of type {field.type!r} is missing fmt or pack metadata')
-            if hasattr(typ, 'from_bytes_ex'):
-                ret = typ.from_bytes_ex(data, truncate=False)
-            else:
-                ret = typ.from_bytes(data, truncate=False)
+            ret = typ.from_bytes(data, truncate=False)
             if not (isinstance(ret, tuple) and len(ret) == 2):
                 raise ValueError('Field {field.name!r} serializer failed to return valid tuple')
             val, data = ret
         return val, data
+
+    @overload
+    @classmethod
+    def from_bytes(cls, data: bytes, truncate: Literal[False]) -> tuple[Self | None, bytes]: ...
+
+    @overload
+    @classmethod
+    def from_bytes(cls, data: bytes) -> Self: ...
+
+    @overload
+    @classmethod
+    def from_bytes(cls, data: bytes, truncate: Literal[True]) -> Self: ...
 
     @classmethod
     def from_bytes(cls, data: bytes, truncate: bool = True) -> Self | tuple[Self | None, bytes]:
@@ -151,16 +157,17 @@ class SerializableDataclass:
 #     bar: bytes = dataclasses.field(default=b'', metadata={'length_from': lambda dc: dc.size})
 
 
-def taglist_unpacker(tagbase: 'Tag', data: bytes) -> tuple[list['Tag'], bytes]:
-    tags = []
+def taglist_unpacker(tagbase: type[Tag], data: bytes) -> tuple[list[Tag], bytes]:
+    tags: list[Tag] = []
     count = 0
     while len(data) > 0:
         try:
-            tag, data = tagbase.from_bytes(data)
+            tag, data = tagbase.from_bytes(data, truncate=False)
         except ValueError as e:
             e.add_note(f'Tag #{count} in list')
             raise e
-        tags.append(tag)
+        if tag is not None:
+            tags.append(tag)
         count += 1
     return tags, data
 

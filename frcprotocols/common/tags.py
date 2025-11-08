@@ -1,36 +1,59 @@
 #!/usr/bin/env python
 
+from __future__ import annotations
+
 import dataclasses
 import struct
 from dataclasses import dataclass, field, fields
 from struct import calcsize, pack, unpack_from
-from typing import Callable, ClassVar, Union, Self
+from typing import Callable, ClassVar, Literal, Self, TypeVar, cast, dataclass_transform, overload
 
 from .serialization import SerializableDataclass
 
+TM = TypeVar('TM', bound='TagMeta')
 
-def register_tag(idnum):
-    def wrapper(tag):
-        # Hacky?
+
+def register_tag(idnum: int) -> Callable[[TM], TM]:
+    def wrapper(tag: TM) -> TM:
         tag._idnum = idnum
-        b = None
+        b: type
         for b in tag.__mro__[1:]:
-            if not (hasattr(b, 'notbase') and b._notbase == True):
+            if not getattr(b, 'notbase', False):
                 break
-        if b is None:
+        else:
             raise TypeError('Failed to find base for tag')
-        b._tagtypes[idnum] = tag
+        cast('TagMeta', b)._tagtypes[idnum] = tag
         return tag
 
     return wrapper
 
 
-def tagclass(cls: type | None = None, /, *, repr: bool = False, **kwargs: dict[str, object]) -> Callable | type:
-    kwargs['repr'] = repr
-    wrap = dataclass(None, **kwargs)
-    if cls is None:
-        return wrap
-    return wrap(cls)
+T = TypeVar('T', bound=type)
+
+
+@overload
+def tagclass(*, idnum: int = -1, repr: bool = True, **kw: object) -> Callable[[T], T]: ...
+@overload
+def tagclass(_cls: T, /, *, idnum: int = -1, repr: bool = True, **kw: object) -> T: ...
+
+
+@dataclass_transform()
+def tagclass(
+    _cls: T | None = None,
+    /,
+    *,
+    idnum: int = -1,
+    repr: bool = True,
+    **kw: object,
+) -> T | Callable[[T], T]:
+    def _decorate(cls: T) -> T:
+        dc_kw = {k: v for k, v in kw.items() if k not in {'notbase'}}
+        dc_cls: T = dataclass(cls, repr=repr, kw_only=False, **dc_kw)  # type: ignore[assignment]
+        if idnum != -1:
+            dc_cls._idnum = idnum
+        return dc_cls
+
+    return _decorate if _cls is None else _decorate(_cls)
 
 
 @dataclass
@@ -39,7 +62,7 @@ class Tag(SerializableDataclass):
     _idnum: ClassVar[int] = 0
     _sizefmt: ClassVar[str] = '>H'
     _tagtypes: ClassVar = None
-    _unknowntag: ClassVar[Union['Tag', None]] = None
+    _unknowntag: ClassVar[type[Tag] | None] = None
 
     def __post_init__(self) -> None:
         if self.idnum is None:
@@ -55,8 +78,20 @@ class Tag(SerializableDataclass):
     def __len__(self) -> int:
         return len(bytes(self))
 
+    @overload
     @classmethod
-    def from_bytes(cls: 'type[Tag]', data: bytes, truncate: bool = False) -> 'Tag | tuple[Tag | None, bytes]':
+    def from_bytes(cls, data: bytes, truncate: Literal[False]) -> tuple[Self | None, bytes]: ...
+
+    @overload
+    @classmethod
+    def from_bytes(cls, data: bytes) -> Self: ...
+
+    @overload
+    @classmethod
+    def from_bytes(cls, data: bytes, truncate: Literal[True]) -> Self: ...
+
+    @classmethod
+    def from_bytes(cls, data: bytes, truncate: bool = True) -> Self | tuple[Self | None, bytes]:
         try:
             sz = unpack_from(cls._sizefmt, data)[0]
             if sz == 0:
@@ -95,7 +130,7 @@ class Tag(SerializableDataclass):
         except struct.error as err:
             raise ValueError(f'Error Decoding {cls.__name__}: {err.args}') from err
 
-        ret = cls()  # pyright: ignore
+        ret = cls_()
         if ret is not None:
             for name, value in fields.items():
                 setattr(ret, name, value)
@@ -121,35 +156,50 @@ class Tag(SerializableDataclass):
 
 
 class TagMeta(type):
+    _tagtypes: ClassVar[dict[int, type]]
+    _idnum: int
+
     @classmethod
-    def __prepare__(metacls, name: str, bases: tuple[type], /, **kwargs: dict):  # pyright: ignore [reportSelfClsParameterName]
-        ns = {'_idnum': kwargs.get('idnum', 0)}
+    def __prepare__(
+        metacls: type[TagMeta], name: str, bases: tuple[type, ...], /, **kwargs: dict[str, object]
+    ) -> dict[str, object]:  # pyright: ignore [reportSelfClsParameterName]
+        ns: dict[str, object] = {'_idnum': kwargs.get('idnum', 0)}
         ns.update(super().__prepare__(name, bases, **kwargs))
         return ns
 
-    def __new__(metacls, name: str, bases: tuple[type], namespace, /, **kwargs: dict) -> None:  # pyright: ignore [reportSelfClsParameterName]
+    def __new__(
+        metacls: type[TagMeta],
+        name: str,
+        bases: tuple[type, ...],
+        namespace: dict[str, object],
+        *,
+        idnum: int = 0,
+        **kwargs: dict[str, object],
+    ) -> TagMeta:
         return super().__new__(metacls, name, bases, namespace)
 
-    def __init__(cls, name: str, bases: tuple[type], namespace, /, **kwargs: dict):
-        default_base = bases[0] if 'notbase' in kwargs else cls
+    def __init__(
+        cls, name: str, bases: tuple[type], namespace: dict[str, object], /, **kwargs: dict[str, object]
+    ) -> None:
+        default_base = bases[0] if kwargs.get('notbase') else cls
 
         cls._parentbase = getattr(bases[0], '_parentbase', default_base)
 
         if 'idnum' in kwargs:
             base = cls._parentbase
-            if getattr(base, '_tagtypes', None) is None:
-                base._tagtypes = {}
+            if not hasattr(base, '_tagtypes') or base._tagtypes is None:
+                type.__setattr__(base, '_tagtypes', {})
 
             if base is None:
                 raise TypeError('Failed to find base to register Tag {name!r} (0x{kwargs["idnum"]}:x) to')
-            base._tagtypes[kwargs['idnum']] = cls
+            base._tagtypes[kwargs['idnum']] = cls  # type: ignore[attr-defined]
         super().__init__(name, bases, namespace)
 
 
 @tagclass
 class TCPTag(Tag):
     _sizefmt = '>H'
-    _unknowntag: ClassVar[Tag | None]
+    _unknowntag: ClassVar[type[Tag] | None]
 
 
 @tagclass
@@ -160,7 +210,7 @@ class TCPTag_Unknown(TCPTag):
 @tagclass
 class UDPTag(Tag):
     _sizefmt = 'B'
-    _unknowntag: ClassVar[Tag | None]
+    _unknowntag: ClassVar[type[Tag] | None]
 
 
 @tagclass

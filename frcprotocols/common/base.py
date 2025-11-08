@@ -1,33 +1,67 @@
 #!/usr/bin/env python
 
+from __future__ import annotations
+
 import dataclasses
 import enum
 import struct
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import IntEnum
 from struct import pack, unpack_from
-from typing import Literal, Optional, Self, cast
+from typing import Literal, Self, cast, overload, override
 
 from .serialization import SerializableDataclass
+from .tags import Tag
 
 
 class ByteFlag(enum.IntFlag):
+    @override
     @classmethod
-    def _missing_(cls, value: object) -> None:
+    def _missing_(cls, value: object) -> ByteFlag:
         if isinstance(value, bytes):
             endian: Literal['little', 'big'] = getattr(cls, 'endian', 'little')
             value = int.from_bytes(value, endian)
-        return super()._missing_(value)
+        return cast(ByteFlag, super()._missing_(value))
 
-    def __bytes__(self, *args: list, **kwargs: dict) -> bytes:
+    def __bytes__(self, *args: list[object], **kwargs: dict[str, object]) -> bytes:
         length: int = getattr(self, 'length', self.value.bit_length() // 8 + 1)
         endian: Literal['little', 'big'] = getattr(self, 'endian', 'little')
         return int.to_bytes(self.value, length, endian)
 
+    @overload
     @classmethod
-    def from_bytes_ex(
-        cls, data: bytes, /, truncate: bool = True, length: int | None = None
-    ) -> 'tuple[ByteFlag, bytes] | ByteFlag':
+    def from_bytes(
+        cls,
+        data: bytes,
+        byteorder: Literal['little', 'big'] = 'big',
+        *,
+        signed: bool = False,
+    ) -> ByteFlag: ...
+
+    @overload
+    @classmethod
+    def from_bytes(
+        cls,
+        data: bytes,
+        byteorder: Literal['little', 'big'] = 'big',
+        *,
+        signed: bool = False,
+        truncate: Literal[False],
+        length: int | None = None,
+    ) -> tuple[ByteFlag | None, bytes]: ...
+
+    @override
+    @classmethod
+    def from_bytes(  # pyright: ignore[reportIncompatibleMethodOverride]
+        cls,
+        data: bytes,
+        byteorder: Literal['little', 'big'] = 'big',
+        *,
+        signed: bool = False,
+        truncate: bool = True,
+        length: int | None = None,
+    ) -> ByteFlag | tuple[ByteFlag | None, bytes]:
         _length: int = getattr(cls, 'length', 1) if length is None else length
         if len(data) < _length:
             raise ValueError(f'Error Decoding {cls.__name__}: not enough data. Expected {length}. Got {len(data)}')
@@ -78,9 +112,11 @@ class RobotTraceByte(ByteFlag):
 
 
 class DecimalShort:
-    __slots__ = ['value', '_sigfigs']
+    __slots__: list[str] = ['value', '_sigfigs']
+    value: int
+    _sigfigs: int
 
-    def __init__(self, val: 'Self | bytes | float | int', /, sigfigs: int | None = None) -> None:
+    def __init__(self, val: Self | bytes | float | int, /, sigfigs: int | None = None) -> None:
         self.value = 0
         if not hasattr(self, '_sigfigs') and sigfigs is None:
             self._sigfigs = 2
@@ -93,7 +129,8 @@ class DecimalShort:
 
         if isinstance(val, float):
             self.value = round(val * 256)
-        elif isinstance(val, int):
+        # elif isinstance(val, int):
+        else:
             self.value = val
         # else:
         #     raise TypeError(f'{type(val)!r} not a valid type')
@@ -107,7 +144,8 @@ class DecimalShort:
     def __add__(self, other: float | int) -> Self:
         if isinstance(other, float):
             return self.__class__(float(self) + other)
-        elif isinstance(other, int):
+        # elif isinstance(other, int):
+        else:
             return self.__class__(int(self) + other)
         # raise TypeError(
         #     f'unsupported operand type(s) for +: {self.__class__.__name__!r} and {other.__class__.__name__!r}'
@@ -131,11 +169,13 @@ class DecimalShort:
     def __bytes__(self) -> bytes:
         return pack('>H', int(self))
 
+    @override
     def __repr__(self) -> str:
         return f'{self.__class__.__name__}<{self.value} | {round(float(self), self._sigfigs)}>'
 
 
-class Battery(cast(type, DecimalShort)):
+class Battery(DecimalShort):
+    @override
     def __repr__(self) -> str:
         return super().__repr__()[:-1] + 'V>'
 
@@ -143,7 +183,7 @@ class Battery(cast(type, DecimalShort)):
 @dataclass
 class Packet(SerializableDataclass):
     pass
-    # tags: list = field(default_factory=list)
+    # tags: Sequence[Tag]
 
 
 #    @classmethod
@@ -179,7 +219,7 @@ class Alliance(IntEnum):
 class AllianceStation:
     alliance: Alliance = field(default=Alliance.INVALID, kw_only=True)
     position: int = field(default=0, kw_only=True)
-    val: dataclasses.InitVar[Optional[int]] = None
+    val: dataclasses.InitVar[int | None] = None
 
     def __post_init__(self, val: int | str | None) -> None:
         if val is not None:
@@ -187,15 +227,8 @@ class AllianceStation:
             self.alliance = a.alliance
             self.position = a.position
 
-        if self.alliance is None:
-            if self.position is not None:
-                self.alliance = Alliance.INVALID
-            else:
-                self.alliance = Alliance.RED
-                self.position = 1
-
     @classmethod
-    def from_int(cls, v: int) -> 'AllianceStation':
+    def from_int(cls, v: int) -> AllianceStation:
         if v < 3:
             alliance = Alliance.RED
             position = v + 1
@@ -209,7 +242,7 @@ class AllianceStation:
         return cls(alliance=alliance, position=position)
 
     @classmethod
-    def from_bytes(cls, data: bytes, *, _truncate: bool = False) -> 'AllianceStation':
+    def from_bytes(cls, data: bytes, *, _truncate: bool = False) -> AllianceStation:
         return cls.from_int(data[0])
 
     def __int__(self) -> int:

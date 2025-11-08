@@ -2,6 +2,7 @@
 
 import enum
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from struct import pack, unpack_from
@@ -99,55 +100,55 @@ class DStoFMS_TCPTag(TCPTag, metaclass=TagMeta):
     pass
 
 
-@tagclass
-class TCPTag_BaseVersionTag(DStoFMS_TCPTag, notbase=True):
+@tagclass(notbase=True)
+class TCPTag_BaseVersionTag(DStoFMS_TCPTag):
     status: VersionStatus = field(default=VersionStatus.GOOD)
     # version: str = field(default='', metadata={'pack': str.encode, 'unpack': lambda data: (bytes.decode(data), b'')})
     version: bytes = field(default=b'')
 
 
-@tagclass
-class TCPTag_WPILibVersion(TCPTag_BaseVersionTag, idnum=0x00):
+@tagclass(idnum=0x00)
+class TCPTag_WPILibVersion(TCPTag_BaseVersionTag):
     pass
 
 
-@tagclass
-class TCPTag_RIOVersion(TCPTag_BaseVersionTag, idnum=0x01):
+@tagclass(idnum=0x01)
+class TCPTag_RIOVersion(TCPTag_BaseVersionTag):
     pass
 
 
-@tagclass
-class TCPTag_DSVersion(TCPTag_BaseVersionTag, idnum=0x02):
+@tagclass(idnum=0x02)
+class TCPTag_DSVersion(TCPTag_BaseVersionTag):
     pass
 
 
-@tagclass
-class TCPTag_PDPVersion(TCPTag_BaseVersionTag, idnum=0x03):
+@tagclass(idnum=0x03)
+class TCPTag_PDPVersion(TCPTag_BaseVersionTag):
     pass
 
 
-@tagclass
-class TCPTag_PCMVersion(TCPTag_BaseVersionTag, idnum=0x04):
+@tagclass(idnum=0x04)
+class TCPTag_PCMVersion(TCPTag_BaseVersionTag):
     pass
 
 
-@tagclass
-class TCPTag_CANJagVersion(TCPTag_BaseVersionTag, idnum=0x05):
+@tagclass(idnum=0x05)
+class TCPTag_CANJagVersion(TCPTag_BaseVersionTag):
     pass
 
 
-@tagclass
-class TCPTag_CANTalonVersion(TCPTag_BaseVersionTag, idnum=0x06):
+@tagclass(idnum=0x06)
+class TCPTag_CANTalonVersion(TCPTag_BaseVersionTag):
     pass
 
 
-@tagclass
-class TCPTag_ThirdPartyVersion(TCPTag_BaseVersionTag, idnum=0x07):
+@tagclass(idnum=0x07)
+class TCPTag_ThirdPartyVersion(TCPTag_BaseVersionTag):
     pass
 
 
-@tagclass
-class TCPTag_LogData(DStoFMS_TCPTag, idnum=0x16):
+@tagclass(idnum=0x16)
+class TCPTag_LogData(DStoFMS_TCPTag):
     trip_time: int = field(
         default=0,
         metadata={'pack': lambda v: pack('B', v * 2), 'unpack': lambda d: (unpack_from('B', d[0])[0] // 2, d[1:])},
@@ -171,21 +172,21 @@ class TCPTag_LogData(DStoFMS_TCPTag, idnum=0x16):
     unknown: bytes = field(default=b'')
 
 
-@tagclass
-class TCPTag_TeamNumber(DStoFMS_TCPTag, idnum=0x18):
+@tagclass(idnum=0x18)
+class TCPTag_TeamNumber(DStoFMS_TCPTag):
     number: int = field(default=0, metadata={'fmt': '>H'})
 
 
-@tagclass
-class TCPTag_ChallengeResponse(DStoFMS_TCPTag, idnum=0x1B):
+@tagclass(idnum=0x1B)
+class TCPTag_ChallengeResponse(DStoFMS_TCPTag):
     size: int | None = field(
         init=False, repr=False, default=None, metadata={'fmt': 'B', 'value_from': lambda dc: len(dc.data)}
     )
     data: bytes = field(default=b'', metadata={'length_from': 'size'})
 
 
-@tagclass
-class TCPTag_Ping(DStoFMS_TCPTag, idnum=0x1D):
+@tagclass(idnum=0x1D)
+class TCPTag_Ping(DStoFMS_TCPTag):
     empty: int = field(default=0, init=False, repr=False, metadata={'fmt': 'B'})
 
 
@@ -196,13 +197,13 @@ class DStoFMS_UDP(Packet):
     status: Status = field(default=Status(0))
     team_num: int = field(default=0, metadata={'fmt': '>H'})
     battery: Battery = field(default=Battery(0.0))
-    tags: list[DStoFMS_UDPTag] = field(
+    tags: Sequence[DStoFMS_UDPTag] = field(
         default_factory=list, metadata={'unpack': lambda d: taglist_unpacker(DStoFMS_UDPTag, d)}
     )
 
 
 @dataclass
 class DStoFMS_TCP(Packet):
-    tags: list[DStoFMS_TCPTag] = field(
+    tags: Sequence[DStoFMS_TCPTag] = field(
         default_factory=list, metadata={'unpack': lambda d: taglist_unpacker(DStoFMS_TCPTag, d)}
     )

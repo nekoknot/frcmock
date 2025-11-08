@@ -1,29 +1,33 @@
 #!/usr/bin/env python
-# -*- coding: utf-8 -*-
 
-import time
 import asyncio
-from enum import Enum
-import socket
-from struct import unpack_from, pack
-from select import select
-
 import logging
+import time
 
-from ..common.connection import PacketSelect, ConnectionState
-from ..common.basefrcprotocol import BaseFRCProtocol, TCPProtocol, UDPRecvProtocol, UDPSendProtocol
-
-from utils.logging import LoggerAdapter
-
-import frcprotocols.ds_to_rio as ds_to_rio
-import frcprotocols.rio_to_ds as rio_to_ds
-from frcprotocols.ds_to_rio import DStoRIO_TCP, DStoRIO_UDP
+from frcprotocols import ds_to_rio
+from frcprotocols.common.base import Packet
+from frcprotocols.ds_to_rio import DStoRIO_UDP
 from frcprotocols.rio_to_ds import RIOtoDS_TCP, RIOtoDS_UDP
+
+from ..common.basefrcprotocol import BaseFRCProtocol, TCPProtocol, UDPRecvProtocol, UDPSendProtocol
+from ..common.connection import ConnectionState
 
 _logger = logging.getLogger(__name__)
 
+
 class DS(BaseFRCProtocol):
-    def __init__(self, teamnum=9999, /, host='0.0.0.0', udp_port=1150, robot_ip=None, robot_tcp_port=1740, robot_udp_port=1110, timeout=5, logger=None):
+    def __init__(  # noqa: PLR0913
+        self,
+        teamnum: int = 9999,
+        *,
+        host: str = '0.0.0.0',
+        udp_port: int = 1150,
+        robot_ip: str | None = None,
+        robot_tcp_port: int = 1740,
+        robot_udp_port: int = 1110,
+        timeout: int = 5,
+        logger: logging.Logger | None = None,
+    ) -> None:
         self.logger = logger if logger is not None else _logger
         super().__init__(timeout, logger)
         self.host = host
@@ -40,41 +44,57 @@ class DS(BaseFRCProtocol):
         self.tcp_transport = None
         self.tcp_state = ConnectionState.DISCONNECTED
 
-
-    def start(self):
-        self.logger.info(f'Starting DS Server')
+    def start(self) -> None:
+        self.logger.info('Starting DS Server')
         loop = asyncio.get_event_loop()
         loop.create_task(self.watchdog())
 
-        async def _start_udp_connections():
+        async def _start_udp_connections() -> None:
             loop = asyncio.get_running_loop()
             self.logger.info(f'Creating UDP out transport to {self.robot_ip}:{self.robot_udp_port}')
-            self.udp_out_transport, self.udp_out_protocol = await loop.create_datagram_endpoint(lambda: UDPSendProtocol(self, DStoRIO_UDP, logger=self.logger), remote_addr=(self.robot_ip, self.robot_udp_port))
+            self.udp_out_transport, self.udp_out_protocol = await loop.create_datagram_endpoint(
+                lambda: UDPSendProtocol(self, DStoRIO_UDP, logger=self.logger),
+                remote_addr=(self.robot_ip, self.robot_udp_port),
+            )
             self.logger.info(f'Creating UDP in transport at {self.host}:{self.udp_port}')
-            self.udp_in_transport, self.udp_in_protocol = await loop.create_datagram_endpoint(lambda: UDPRecvProtocol(self, RIOtoDS_UDP, logger=self.logger), local_addr=(self.host, self.udp_port), reuse_port=True)
+            self.udp_in_transport, self.udp_in_protocol = await loop.create_datagram_endpoint(
+                lambda: UDPRecvProtocol(self, RIOtoDS_UDP, logger=self.logger),
+                local_addr=(self.host, self.udp_port),
+                reuse_port=True,
+            )
 
         loop.create_task(_start_udp_connections())
         loop.create_task(self.loop())
 
-    def process(self):
+    def process(self) -> tuple[DStoRIO_UDP | None, None]:
         udp_pkt = None
-        if self.udp_out_protocol.last_timestamp is None or time.time() - self.udp_out_protocol.last_timestamp > 0.02:
-            self.seqnum = (self.seqnum + 1) & 0xffff
-            udp_pkt = DStoRIO_UDP(seqnum=self.seqnum, control=self.udp_control, request=self.udp_request, alliance_station=self.alliance_station)
+        if self.udp_out_protocol is not None and (
+            self.udp_out_protocol.last_timestamp is None
+            or time.time() - self.udp_out_protocol.last_timestamp > 0.02
+        ):
+            self.seqnum = (self.seqnum + 1) & 0xFFFF
+            udp_pkt = DStoRIO_UDP(
+                seqnum=self.seqnum,
+                control=self.udp_control,
+                request=self.udp_request,
+                alliance_station=self.alliance_station,
+            )
 
         return (udp_pkt, None)
 
-    def _tcp_connect(self):
+    def _tcp_connect(self) -> None:
         if self.tcp_state == ConnectionState.DISCONNECTED:
-            async def _start_tcp_new_data():
+
+            async def _start_tcp_new_data() -> None:
                 loop = asyncio.get_running_loop()
                 self.logger.info(f'Creating TCP transport to {self.robot_ip}:{self.robot_tcp_port}')
-                self.tcp_transport, self.tcp_protocol = await loop.create_connection(lambda: TCPProtocol(self, RIOtoDS_TCP, logger=self.logger), self.robot_ip, self.robot_tcp_port)
+                self.tcp_transport, self.tcp_protocol = await loop.create_connection(
+                    lambda: TCPProtocol(self, RIOtoDS_TCP, logger=self.logger), self.robot_ip, self.robot_tcp_port
+                )
 
             self.tcp_state = ConnectionState.CONNECTING
             loop = asyncio.get_event_loop()
             loop.create_task(_start_tcp_new_data())
 
-    def udp_packet_received(self, pkt, peer=None):
+    def udp_packet_received(self, pkt: Packet, peer: tuple[str, int] | None = None) -> None:
         self._tcp_connect()
-
